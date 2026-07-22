@@ -1,0 +1,376 @@
+// prisma/schema.prisma
+// Full Prisma schema for ResumePilot AI
+// Models: User, Resume, ResumeVersion, ResumeReview, ATSReview,
+//         RecruiterReview, CoverLetter, InterviewSet, ChatMessage,
+//         JobDescription, Subscription, ReviewEvent, AIUsageEvent
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum SubscriptionPlan {
+  FREE
+  PRO
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELLED
+  PAST_DUE
+  TRIALING
+}
+
+enum CoverLetterTone {
+  PROFESSIONAL
+  FRIENDLY
+  FORMAL
+  ENTHUSIASTIC
+}
+
+enum InterviewCategory {
+  BEHAVIORAL
+  TECHNICAL
+  SYSTEM_DESIGN
+  CODING
+  HR
+  COMPANY_SPECIFIC
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum ChatRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+// ─── User ─────────────────────────────────────────────────────────────────────
+
+model User {
+  id        String   @id @default(cuid())
+  clerkId   String   @unique
+  email     String   @unique
+  name      String?
+  avatar    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  resumes          Resume[]
+  coverLetters     CoverLetter[]
+  chatMessages     ChatMessage[]
+  jobDescriptions  JobDescription[]
+  subscription     Subscription?
+  reviewEvents     ReviewEvent[]
+  aiUsageEvents    AIUsageEvent[]
+
+  @@index([clerkId])
+  @@index([email])
+}
+
+// ─── Resume ───────────────────────────────────────────────────────────────────
+
+model Resume {
+  id               String    @id @default(cuid())
+  userId           String
+  fileName         String
+  fileUrl          String
+  fileSize         Int       // bytes
+  mimeType         String    @default("application/pdf")
+  rawText          String?   @db.Text
+  parsedData       Json?     // Structured parsed fields
+  currentVersionId String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  // Relations
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  versions ResumeVersion[]
+
+  @@index([userId])
+}
+
+// ─── ResumeVersion ────────────────────────────────────────────────────────────
+
+model ResumeVersion {
+  id           String   @id @default(cuid())
+  resumeId     String
+  versionNumber Int
+  fileName     String
+  fileUrl      String
+  fileSize     Int
+  rawText      String?  @db.Text
+  parsedData   Json?
+  label        String?  // e.g. "Applied to Google"
+  createdAt    DateTime @default(now())
+
+  // Relations
+  resume          Resume          @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  review          ResumeReview?
+  atsReview       ATSReview?
+  recruiterReview RecruiterReview?
+  interviewSet    InterviewSet?
+  coverLetters    CoverLetter[]
+  reviewEvents    ReviewEvent[]
+  snapshots       ResumeSnapshot[]
+
+  @@unique([resumeId, versionNumber])
+  @@index([resumeId])
+}
+
+// ─── ResumeReview ─────────────────────────────────────────────────────────────
+
+model ResumeReview {
+  id              String        @id @default(cuid())
+  resumeVersionId String        @unique
+  overallScore    Int           // 0-100
+  atsScore        Int
+  communicationScore Int
+  technicalScore  Int
+  formattingScore Int
+  grammarScore    Int
+  professionalismScore Int
+  achievementsScore Int
+  strengths       String[]
+  weaknesses      String[]
+  missingKeywords String[]
+  suggestions     Json          // { priority: "high"|"medium"|"low", text: string }[]
+  priorityFixes   String[]
+  overallFeedback String        @db.Text
+  promptSnapshot  String        @db.Text  // Exact prompt sent
+  rawAIResponse   String        @db.Text  // Raw Gemini output
+  inputTokens     Int           @default(0)
+  outputTokens    Int           @default(0)
+  durationMs      Int           @default(0)
+  createdAt       DateTime      @default(now())
+
+  // Relations
+  resumeVersion ResumeVersion @relation(fields: [resumeVersionId], references: [id], onDelete: Cascade)
+
+  @@index([resumeVersionId])
+}
+
+// ─── ATSReview ────────────────────────────────────────────────────────────────
+
+model ATSReview {
+  id              String   @id @default(cuid())
+  resumeVersionId String   @unique
+  jobDescription  String   @db.Text
+  company         String?
+  position        String?
+  matchPercent    Int      // 0-100
+  matchedSkills   String[]
+  missingSkills   String[]
+  requiredKeywords String[]
+  priorityKeywords String[]
+  gapAnalysis     String   @db.Text
+  suggestions     String[]
+  hiringProbability String // "Low" | "Medium" | "High"
+  promptSnapshot  String   @db.Text
+  rawAIResponse   String   @db.Text
+  inputTokens     Int      @default(0)
+  outputTokens    Int      @default(0)
+  createdAt       DateTime @default(now())
+
+  // Relations
+  resumeVersion ResumeVersion @relation(fields: [resumeVersionId], references: [id], onDelete: Cascade)
+
+  @@index([resumeVersionId])
+}
+
+// ─── RecruiterReview ──────────────────────────────────────────────────────────
+
+model RecruiterReview {
+  id              String   @id @default(cuid())
+  resumeVersionId String   @unique
+  checklist       Json     // { item: string, passed: boolean, note: string }[]
+  wouldInterview  Boolean
+  reasoning       String   @db.Text
+  hiringScore     Int      // 0-100
+  promptSnapshot  String   @db.Text
+  rawAIResponse   String   @db.Text
+  inputTokens     Int      @default(0)
+  outputTokens    Int      @default(0)
+  createdAt       DateTime @default(now())
+
+  // Relations
+  resumeVersion ResumeVersion @relation(fields: [resumeVersionId], references: [id], onDelete: Cascade)
+
+  @@index([resumeVersionId])
+}
+
+// ─── CoverLetter ──────────────────────────────────────────────────────────────
+
+model CoverLetter {
+  id              String          @id @default(cuid())
+  userId          String
+  resumeVersionId String?
+  company         String
+  position        String
+  tone            CoverLetterTone @default(PROFESSIONAL)
+  content         String          @db.Text
+  wordCount       Int             @default(0)
+  inputTokens     Int             @default(0)
+  outputTokens    Int             @default(0)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  // Relations
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resumeVersion ResumeVersion? @relation(fields: [resumeVersionId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+}
+
+// ─── InterviewSet ─────────────────────────────────────────────────────────────
+
+model InterviewSet {
+  id              String   @id @default(cuid())
+  resumeVersionId String   @unique
+  company         String?
+  position        String?
+  questions       Json     // InterviewQuestion[]
+  totalQuestions  Int      @default(20)
+  inputTokens     Int      @default(0)
+  outputTokens    Int      @default(0)
+  createdAt       DateTime @default(now())
+
+  // Relations
+  resumeVersion ResumeVersion @relation(fields: [resumeVersionId], references: [id], onDelete: Cascade)
+
+  @@index([resumeVersionId])
+}
+
+// ─── ChatMessage ──────────────────────────────────────────────────────────────
+
+model ChatMessage {
+  id         String   @id @default(cuid())
+  userId     String
+  sessionId  String   // Group messages by session
+  role       ChatRole
+  content    String   @db.Text
+  resumeId   String?  // Attached resume context
+  tokenCount Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([sessionId])
+}
+
+// ─── JobDescription ───────────────────────────────────────────────────────────
+
+model JobDescription {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  company   String?
+  content   String   @db.Text
+  tags      String[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ─── Subscription ─────────────────────────────────────────────────────────────
+
+model Subscription {
+  id           String             @id @default(cuid())
+  userId       String             @unique
+  plan         SubscriptionPlan   @default(FREE)
+  status       SubscriptionStatus @default(ACTIVE)
+  validUntil   DateTime?
+  stripeId     String?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ─── Analytics: Event Tables (no aggregate columns) ───────────────────────────
+
+model ReviewEvent {
+  id              String   @id @default(cuid())
+  userId          String
+  resumeVersionId String?
+  feature         String   // "resume_review" | "ats" | "recruiter" | "interview"
+  overallScore    Int?
+  atsScore        Int?
+  createdAt       DateTime @default(now())
+
+  // Relations
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resumeVersion ResumeVersion? @relation(fields: [resumeVersionId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([userId, createdAt])
+  @@index([feature])
+}
+
+model AIUsageEvent {
+  id           String   @id @default(cuid())
+  userId       String
+  feature      String   // "resume_review" | "ats" | "chat" | "cover_letter" etc.
+  model        String   @default("gemini-2.5-pro")
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  costUsd      Float    @default(0)  // Estimated cost
+  durationMs   Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, createdAt])
+  @@index([feature])
+}
+
+// ─── ResumeSnapshot ───────────────────────────────────────────────────────────
+// Stores every review's prompt + raw response for debugging and auditability
+
+model ResumeSnapshot {
+  id              String   @id @default(cuid())
+  resumeVersionId String
+  feature         String   // which feature triggered this snapshot
+  promptSent      String   @db.Text
+  rawResponse     String   @db.Text
+  parsedResult    Json?
+  inputTokens     Int      @default(0)
+  outputTokens    Int      @default(0)
+  createdAt       DateTime @default(now())
+
+  // Relations
+  resumeVersion ResumeVersion @relation(fields: [resumeVersionId], references: [id], onDelete: Cascade)
+
+  @@index([resumeVersionId])
+  @@index([feature])
+}
